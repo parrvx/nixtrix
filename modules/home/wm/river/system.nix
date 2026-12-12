@@ -1,14 +1,38 @@
-# This is being imported at system level through modules/system/extra.nix
-{ pkgs, ... }:
+# /home/parrvx/nixtrix/modules/home/wm/river/system.nix
+{ pkgs, lib, ... }:
 {
   programs.river-classic = {
     enable = true;
   };
 
-  fonts.packages = with pkgs; [
-    nerd-fonts.jetbrains-mono
-    dejavu_fonts
-  ];
+  fonts = {
+    enableDefaultPackages = true;
+    packages = with pkgs; [
+      nerd-fonts.jetbrains-mono
+      dejavu_fonts
+      noto-fonts
+      noto-fonts-color-emoji
+    ];
+
+    fontconfig = {
+      enable = lib.mkForce true; # Sobrescreve o 'false' do installation-cd-minimal.nix
+      defaultFonts = {
+        monospace = [
+          "JetBrainsMono Nerd Font"
+          "DejaVu Sans Mono"
+        ];
+        sansSerif = [
+          "Noto Sans"
+          "DejaVu Sans"
+        ];
+        serif = [
+          "Noto Serif"
+          "DejaVu Serif"
+        ];
+        emoji = [ "Noto Color Emoji" ];
+      };
+    };
+  };
 
   environment.systemPackages = with pkgs; [
     pulsemixer
@@ -18,5 +42,6 @@
     slurp
     wl-clipboard
     swaybg
+    fontconfig
   ];
 }
