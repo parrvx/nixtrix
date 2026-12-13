@@ -4,7 +4,7 @@
   ...
 }:
 let
-  # Script de senhas via Fuzzel com PATH isolado
+  # Password menu script via Fuzzel with isolated PATH
   passageMenu = pkgs.writeShellScriptBin "passage-menu" ''
     export PASSAGE_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
     export PASSAGE_DIR="$HOME/.passage"
@@ -13,7 +13,7 @@ let
       pkgs.lib.makeBinPath [
         pkgs.passage
         pkgs.fuzzel
-        pkgs.wl-clipboard
+        pkgs.wl-clipboard-rs
         pkgs.libnotify
         pkgs.findutils
         pkgs.gnused
@@ -27,7 +27,7 @@ let
     fi
   '';
 
-  # Gera dinamicamente os atalhos das tags 1..9 + tag 0 (todas)
+  # Dynamically generates bindings for tags 1..9 + tag 0 (all)
   tagBindings =
     builtins.concatLists (
       builtins.genList (
@@ -53,7 +53,7 @@ in
   wayland.windowManager.river = {
     enable = true;
 
-    # Garante que o systemd --user receba o ambiente Wayland uma única vez na sessão
+    # Ensures systemd --user receives the Wayland environment once per session
     systemd.variables = [
       "WAYLAND_DISPLAY"
       "XDG_CURRENT_DESKTOP"
@@ -67,7 +67,7 @@ in
     };
 
     settings = {
-      # Comportamento & Aparência
+      # Behavior & Appearance
       attach-mode = "bottom";
       focus-follows-cursor = "disabled";
       hide-cursor = {
@@ -88,7 +88,7 @@ in
         tap = "enabled";
       };
 
-      # Regras de janela
+      # Window rules
       rule-add = {
         "-app-id" = {
           "'float*'" = {
@@ -100,20 +100,20 @@ in
         };
       };
 
-      # Modo Passthrough (útil para VMs no virt-manager ou sessões remotas)
+      # Passthrough mode (useful for VMs in virt-manager or remote sessions)
       declare-mode = [ "passthrough" ];
 
-      # Atalhos de mouse
+      # Mouse bindings
       map-pointer.normal = {
         "Super BTN_LEFT" = "move-view";
         "Super BTN_RIGHT" = "resize-view";
         "Super BTN_MIDDLE" = "toggle-float";
       };
 
-      # Atalhos principais (mescla automaticamente com wlr.nix por ser uma lista)
+      # Main keybindings (automatically merges with wlr.nix as it is a list)
       map = {
         normal = [
-          # Aplicativos e utilitários (usa footclient em vez de foot para economizar RAM)
+          # Apps and utilities (uses footclient instead of foot to save RAM)
           "Super X spawn fuzzel"
           "Super W spawn firefox"
           "Super+Shift Return spawn footclient"
@@ -121,12 +121,12 @@ in
           "Super+Shift S spawn 'grim -g \"$(slurp)\" - | wl-copy'"
           "Super+Shift R spawn '~/.config/river/init'"
 
-          # Áudio
+          # Audio
           "Super+Alt = spawn 'pulsemixer --change-volume +5'"
           "Super+Alt - spawn 'pulsemixer --change-volume -5'"
           "Super+Alt 0 spawn 'pulsemixer --toggle-mute'"
 
-          # Gerenciamento de janelas e foco
+          # Window and focus management
           "Super C close"
           "Super Return zoom"
           "Super Space toggle-float"
@@ -138,13 +138,13 @@ in
           "Super+Shift J swap next"
           "Super+Shift K swap previous"
 
-          # Monitores
+          # Monitors
           "Super Period focus-output next"
           "Super Comma focus-output previous"
           "Super+Shift Period send-to-output next"
           "Super+Shift Comma send-to-output previous"
 
-          # Layout rivertile
+          # rivertile layout
           "Super H send-layout-cmd rivertile 'main-ratio -0.05'"
           "Super L send-layout-cmd rivertile 'main-ratio +0.05'"
           "Super+Shift H send-layout-cmd rivertile 'main-count +1'"
@@ -154,7 +154,7 @@ in
           "Super Down send-layout-cmd rivertile 'main-location bottom'"
           "Super Left send-layout-cmd rivertile 'main-location left'"
 
-          # Janelas flutuantes (mover, encaixar e redimensionar)
+          # Floating windows (move, snap, and resize)
           "Super+Alt H move left 100"
           "Super+Alt J move down 100"
           "Super+Alt K move up 100"
@@ -176,10 +176,9 @@ in
       };
     };
 
-    # Apenas lógica imperativa que precisa de controle de processo/loop no init
-    # Apenas lógica imperativa que precisa de controle de processo/loop no init
+    # Only imperative logic requiring process/loop control on init
     extraConfig = ''
-      # Teclas de mídia e brilho (ativas tanto destravado quanto bloqueado)
+      # Media and brightness keys (active both unlocked and locked)
       for mode in normal locked; do
         riverctl map $mode None XF86Eject spawn 'eject -T'
         riverctl map $mode None XF86AudioMedia spawn 'playerctl play-pause'
@@ -190,17 +189,17 @@ in
         riverctl map $mode None XF86MonBrightnessDown spawn 'brightnessctl set 5%-'
       done
 
-      # Reinicia o wallpaper com segurança ao recarregar o River (Super+Shift+R)
+      # Safely restart wallpaper when reloading River (Super+Shift+R)
       pkill -x swaybg || true
       swaybg -i ${../../../../assets/wallpaper.png} -m fill &
 
-      # Reinicia o rivertile com segurança ao recarregar o River (Super+Shift+R)
+      # Safely restart rivertile when reloading River (Super+Shift+R)
       pkill -x rivertile || true
       rivertile -view-padding 0 -outer-padding 0 &
     '';
   };
 
-  # Remove decorações redundantes do GTK3 no Wayland
+  # Remove redundant GTK3 decorations on Wayland
   xdg.configFile."gtk-3.0/gtk.css".text = ''
     headerbar.default-decoration {
       margin-bottom: 50px;

@@ -6,10 +6,12 @@
 {
   imports = [
     ../../system/extra.nix
+    ../../system/pentest.nix
+    ../../system/fpv.nix
     ./hardware-configuration.nix
   ];
 
-  # Bootloader EFI rápido
+  # Fast EFI bootloader
   boot = {
     loader = {
       systemd-boot = {
@@ -29,21 +31,21 @@
     };
   };
 
-  # Evita espera de rede no boot
+  # Prevents waiting for network on boot
   systemd.services.NetworkManager-wait-online.enable = false;
 
-  # Hardware AMD, Energia e Gráficos (VA-API / Vulkan)
+  # AMD Hardware, Power, and Graphics (VA-API / Vulkan)
   services.power-profiles-daemon.enable = true;
   hardware.graphics = {
     enable = true;
     enable32Bit = true;
   };
 
-  # Otimização de NVMe
+  # NVMe optimization
   fileSystems."/".options = [ "noatime" ];
   services.fstrim.enable = true;
 
-  # Compressão de RAM com baixa latência (lz4) + proteção OOM
+  # Low-latency RAM compression (lz4) + OOM protection
   zramSwap = {
     enable = true;
     algorithm = "lz4";
@@ -56,7 +58,7 @@
     freeSwapThreshold = 10;
   };
 
-  # Rede e Localização
+  # Network and Localization
   networking = {
     hostName = "nixtrix";
     networkmanager.enable = true;
@@ -65,14 +67,14 @@
   time.timeZone = "America/Sao_Paulo";
   i18n.defaultLocale = "pt_BR.UTF-8";
 
-  # Usuário e Permissões de Sessão
+  # User and Session Permissions
   security.polkit.enable = true;
   users.users.parrvx = {
     isNormalUser = true;
     extraGroups = [ "wheel" ];
   };
 
-  # Limpeza de sistema, logs e Nix Store
+  # System, log, and Nix Store cleanup
   environment.defaultPackages = lib.mkForce [ ];
   documentation = {
     enable = false;

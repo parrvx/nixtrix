@@ -1,0 +1,1594 @@
+==> /home/parrvx/nixtrix/modules/system/extra.nix <==
+{ pkgs, myPkgs, ... }:
+{
+  imports = [
+    ../home/wm/river/system.nix
+    ./pentest.nix
+    ./fpv.nix
+    ./autologin.nix
+  ];
+
+  # Áudio leve com baixa latência
+  security.rtkit.enable = true;
+  services.pipewire = {
+    enable = true;
+    pulse.enable = true;
+  };
+
+  # Ambientes de projeto automáticos
+  programs.direnv = {
+    enable = true;
+    nix-direnv.enable = true;
+  };
+
+  # Gerenciador Nix + Garbage Collection automática (mantém últimas 3 gerações > 4 dias)
+  programs.nh = {
+    enable = true;
+    flake = "/home/parrvx/nixtrix";
+    clean = {
+      enable = true;
+      extraArgs = "--keep-since 4d --keep 3";
+    };
+  };
+
+  environment.systemPackages = with pkgs; [
+    libnotify
+    yazi
+    tor-browser
+    torsocks
+  ];
+
+  networking = {
+    firewall.enable = true;
+
+    # DNS fallback seguro (Quad9 e Cloudflare)
+    nameservers = [
+      "9.9.9.9#dns.quad9.net"
+      "1.1.1.1#cloudflare-dns.com"
+    ];
+
+    networkmanager = {
+      enable = true;
+      dns = "systemd-resolved";
+      wifi = {
+        scanRandMacAddress = false; # Evita falhas de scan em drivers Realtek/MediaTek
+        macAddress = "random"; # Randomiza MAC ao conectar em redes Wi-Fi
+      };
+      ethernet.macAddress = "random"; # Randomiza MAC em conexões cabeadas
+    };
+  };
+
+  # DNS criptografado (DNS-over-TLS)
+  services.resolved = {
+    enable = true;
+    dnssec = "true";
+    domains = [ "~." ];
+    fallbackDns = [
+      "9.9.9.9#dns.quad9.net"
+      "1.1.1.1#cloudflare-dns.com"
+    ];
+    dnsovertls = "true";
+  };
+
+  # Serviço Tor em segundo plano para uso com torsocks ou proxy SOCKS5 (127.0.0.1:9050)
+  services.tor = {
+    enable = true;
+    client.enable = true;
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/system/pentest.nix <==
+{ pkgs, ... }:
+{
+  specialisation.pentest.configuration = {
+    system.nixos.tags = [ "pentest" ];
+
+    # Virtualização QEMU/KVM para VMs alvo e Kali Linux
+    virtualisation.libvirtd = {
+      enable = true;
+      qemu = {
+        package = pkgs.qemu_kvm;
+        runAsRoot = true;
+        swtpm.enable = true; # Suporte TPM para VMs Windows 11
+      };
+    };
+
+    # Gerenciador gráfico de VMs
+    programs.virt-manager.enable = true;
+
+    # Permissões para capturar pacotes sem precisar de sudo toda hora
+    programs.wireshark = {
+      enable = true;
+      package = pkgs.wireshark;
+    };
+
+    # Adiciona seu usuário aos grupos de virtualização e captura de rede
+    users.users.parrvx.extraGroups = [
+      "libvirtd"
+      "kvm"
+      "wireshark"
+    ];
+
+    # Necessário para networking bridge/NAT das VMs
+    networking.firewall.trustedInterfaces = [ "virbr0" ];
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/system/fpv.nix <==
+{ pkgs, ... }:
+{
+  specialisation.fpv.configuration = {
+    system.nixos.tags = [ "fpv" ];
+
+    programs.steam.enable = true;
+
+    environment.systemPackages = with pkgs; [
+      espeak-ng # Narração de voz dentro do simulador
+      unzip
+    ];
+
+    hardware.uinput.enable = true;
+    services.udev.packages = [ pkgs.game-devices-udev-rules ];
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/system/autologin.nix <==
+{ lib, pkgs, ... }:
+{
+  services.getty.autologinUser = lib.mkForce "parrvx";
+
+  programs.bash.loginShellInit = ''
+    if [ -z "$DISPLAY" ] && [ "$(tty)" = "/dev/tty1" ]; then
+      exec river
+    fi
+  '';
+}
+
+==> /home/parrvx/nixtrix/modules/packages/tmux.nix <==
+# Tmux configuration managed using Nix
+{
+  pkgs,
+  lib ? pkgs.lib,
+  ...
+}:
+let
+  # Shared binary path for all tools used inside Tmux sessions and popups
+  tmuxToolsPath = lib.makeBinPath (
+    with pkgs;
+    [
+      skim
+      fd
+      bat
+      ripgrep
+      zoxide
+      wl-clipboard-rs
+      gawk
+    ]
+  );
+
+  # Pre-generate shell integration scripts (completion + Ctrl-T/Ctrl-R/Alt-C bindings) in the Nix Store
+  skimInit = pkgs.runCommand "skim-bash-init.sh" { } ''
+    ${pkgs.skim}/bin/sk --shell bash --shell-bindings > $out
+  '';
+
+  zoxideInit = pkgs.runCommand "zoxide-bash-init.sh" { } ''
+    ${pkgs.zoxide}/bin/zoxide init bash > $out
+  '';
+
+  # 1. Custom Bash initialization script exclusively for sessions inside mytmux
+  tmuxBashRc = pkgs.writeText "tmux-bashrc" ''
+    # Source system and user bashrc files if they exist
+    [ -f /etc/bashrc ] && source /etc/bashrc
+    [ -f ~/.bashrc ] && source ~/.bashrc
+
+    # Prepend wrapper tools AFTER sourcing bashrc files so PATH is never overwritten
+    export PATH="${tmuxToolsPath}:$PATH"
+
+    # Matrix theme (#13f507) and rich previews for Skim (sk)
+    export SKIM_DEFAULT_OPTIONS=" \
+      --height 45% --layout=reverse --border rounded \
+      --color=bg+:#1c1b22,bg:#000000,spinner:#13f507,hl:#13f507 \
+      --color=fg:#ffffff,header:#13f507,info:#13f507,pointer:#13f507 \
+      --color=marker:#13f507,fg+:#ffffff,prompt:#13f507,hl+:#13f507"
+
+    # File search (Ctrl+T) using fd + preview with bat
+    export SKIM_DEFAULT_COMMAND="fd --type f --hidden --follow --exclude .git"
+    export SKIM_CTRL_T_COMMAND="$SKIM_DEFAULT_COMMAND"
+    export SKIM_CTRL_T_OPTS="--preview 'bat --style=numbers --color=always --line-range :300 {} 2>/dev/null || cat {}'"
+
+    # Directory search (Alt+C) using fd + directory listing preview
+    export SKIM_ALT_C_COMMAND="fd --type d --hidden --follow --exclude .git"
+    export SKIM_ALT_C_OPTS="--preview 'ls -la --color=always {}'"
+
+    # History search (Ctrl+R)
+    export SKIM_CTRL_R_OPTS="--preview 'echo {}' --preview-window down:3:hidden:wrap --bind '?:toggle-preview'"
+
+    # Load pre-compiled skim keybindings and zoxide initialization
+    source ${skimInit}
+    source ${zoxideInit}
+
+    # Compatibility alias for scripts/muscle memory calling fzf
+    alias fzf="sk"
+
+    # Everyday aliases
+    alias l="ls -la --color=auto"
+    alias ..="cd .."
+    alias ...="cd ../.."
+  '';
+
+  # 2. Skim session/window switcher script inside Tmux (Prefix + f)
+  tmuxSessionizer = pkgs.writeShellScriptBin "tmux-sk-switch" ''
+    TARGET=$(tmux list-windows -a -F "#{session_name}:#{window_index} - #{window_name} (#{pane_current_path})" \
+      | sk --reverse --border rounded --prompt="  Tmux Switch: " \
+      | awk '{print $1}')
+    if [ -n "$TARGET" ]; then
+      tmux switch-client -t "$TARGET"
+    fi
+  '';
+
+  # 3. Tmux configuration generated in the Nix Store
+  tmuxConf = pkgs.writeText "tmux.conf" ''
+    set -g default-shell ${pkgs.bashInteractive}/bin/bash
+    set -g default-command "${pkgs.bashInteractive}/bin/bash --rcfile ${tmuxBashRc} -i"
+    set -g default-terminal "xterm-256color"
+    set -ga terminal-overrides ",xterm-256color:Tc"
+
+    # Ensure Tmux server and popup commands inherit the wrapped tool paths
+    set-environment -g PATH "${tmuxToolsPath}:/run/current-system/sw/bin:/etc/profiles/per-user/$USER/bin"
+
+    # Matrix visual theme (#13f507)
+    set -g status-position top
+    set -g status-style "bg=#000000,fg=#13f507"
+    set -g status-left " #[bold]#[fg=#13f507] #S  "
+    set -g status-right "#[fg=#ffffff]%H:%M #[fg=#13f507] "
+    set -g window-status-format " #I:#W "
+    set -g window-status-style "fg=#555555"
+    set -g window-status-current-format " #[bold]#I:#W* "
+    set -g window-status-current-style "bg=#13f507,fg=#000000"
+    set -g pane-border-style "fg=#1c1b22"
+    set -g pane-active-border-style "fg=#13f507"
+
+    # Usability & RAM efficiency
+    set -g mouse on
+    set -g mode-keys vi
+    set -g base-index 1
+    setw -g pane-base-index 1
+    set -g renumber-windows on
+    set -g history-limit 5000
+    set -s escape-time 0
+    set -g clock-mode-style 24
+
+    # Intuitive splits preserving the current working directory
+    bind | split-window -h -c "#{pane_current_path}"
+    bind - split-window -v -c "#{pane_current_path}"
+    bind c new-window -c "#{pane_current_path}"
+
+    # Vim-style pane navigation (Prefix + h/j/k/l)
+    bind h select-pane -L
+    bind j select-pane -D
+    bind k select-pane -U
+    bind l select-pane -R
+
+    # Quick session/window switcher with Skim (Prefix + f)
+    bind f display-popup -E -w 70% -h 50% "${tmuxSessionizer}/bin/tmux-sk-switch"
+
+    # Vi-style copy mode integrated with Wayland clipboard (wl-copy from wl-clipboard-rs)
+    bind -T copy-mode-vi v send-keys -X begin-selection
+    bind -T copy-mode-vi y send-keys -X copy-pipe-and-cancel "wl-copy"
+  '';
+
+  # 4. Wrapper injecting tmux.conf and tools into PATH
+  tmuxWithConfig = pkgs.symlinkJoin {
+    name = "tmux-configured";
+    paths = [ pkgs.tmux ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      wrapProgram $out/bin/tmux \
+        --add-flags "-f ${tmuxConf}" \
+        --prefix PATH : ${tmuxToolsPath}
+    '';
+  };
+in
+tmuxWithConfig.overrideAttrs (oa: {
+  meta = (oa.meta or { }) // {
+    description = "Customized Tmux terminal multiplexer with Skim integration";
+    mainProgram = "tmux";
+  };
+})
+
+==> /home/parrvx/nixtrix/modules/packages/helix.nix <==
+{
+  pkgs,
+  lib ? pkgs.lib,
+  ...
+}:
+let
+  tomlFormat = pkgs.formats.toml { };
+
+  configToml = tomlFormat.generate "config.toml" {
+    theme = "ayu_evolve";
+    editor = {
+      line-number = "relative";
+      scrolloff = 7;
+      mouse = false;
+      idle-timeout = 250;
+      auto-completion = true;
+      search.smart-case = false;
+      completion-trigger-len = 2;
+      soft-wrap.enable = true;
+      cursor-shape = {
+        insert = "block";
+        normal = "block";
+        select = "underline";
+      };
+      lsp = {
+        display-messages = true;
+        display-inlay-hints = true;
+      };
+    };
+  };
+
+  languagesToml = tomlFormat.generate "languages.toml" {
+    language-server = {
+      markdown-oxide.command = "markdown-oxide";
+      nil.command = "nil";
+      pyright = {
+        command = "pyright-langserver";
+        args = [ "--stdio" ];
+      };
+    };
+    language = [
+      {
+        name = "markdown";
+        language-servers = [ "markdown-oxide" ];
+        roots = [ ".obsidian" ];
+      }
+      {
+        name = "nix";
+        language-servers = [ "nil" ];
+      }
+      {
+        name = "python";
+        # Usará o pyright apenas quando você estiver dentro do devShell python
+        language-servers = [ "pyright" ];
+      }
+    ];
+  };
+
+  helixConfigDir = pkgs.runCommand "helix-config-dir" { } ''
+    mkdir -p $out/helix
+    cp ${configToml} $out/helix/config.toml
+    cp ${languagesToml} $out/helix/languages.toml
+  '';
+
+  helixWithConfig = pkgs.symlinkJoin {
+    name = "helix-configured";
+    paths = [ pkgs.helix ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      wrapProgram $out/bin/hx \
+        --set XDG_CONFIG_HOME "${helixConfigDir}" \
+        --prefix PATH : ${
+          lib.makeBinPath (
+            with pkgs;
+            [
+              markdown-oxide
+              nil
+            ]
+          )
+        }
+    '';
+  };
+in
+helixWithConfig.overrideAttrs (oa: {
+  meta = (oa.meta or { }) // {
+    description = "Customized Helix editor";
+    mainProgram = "hx";
+  };
+})
+
+==> /home/parrvx/nixtrix/modules/packages/default.nix <==
+{ pkgs }:
+{
+  myhelix = pkgs.callPackage ./helix.nix { };
+  mytmux = pkgs.callPackage ./tmux.nix { };
+}
+
+==> /home/parrvx/nixtrix/modules/home/wm/river/wlr.nix <==
+{
+  pkgs,
+  lib,
+  config,
+  myPkgs,
+  ...
+}:
+let
+  footclient = "${pkgs.foot}/bin/footclient";
+  mytmux = lib.getExe myPkgs.mytmux;
+
+  mkMenu =
+    name: menu:
+    let
+      configFile = pkgs.writeText "wlr-which-key-${name}.yaml" (
+        lib.generators.toYAML { } {
+          anchor = "center";
+          background = "#000000";
+          color = "#13f507";
+          border = "#13f507";
+          separator = " - ";
+          border_width = 2;
+          corner_r = 15;
+          padding = 15;
+          rows_per_column = 5;
+          inherit menu;
+        }
+      );
+    in
+    "${lib.getExe pkgs.wlr-which-key} ${configFile}";
+in
+{
+  wayland.windowManager.river.settings.map.normal = [
+    (
+      "Super D spawn '"
+      + mkMenu "apps" [
+        {
+          key = "t";
+          desc = "Terminal (tmux)";
+          cmd = "${footclient} ${mytmux} new-session -A -s main";
+        }
+        {
+          key = "m";
+          desc = "Matrix (Iamb)";
+          cmd = "${footclient} -e iamb";
+        }
+      ]
+      + "'"
+    )
+    (
+      "Super S spawn '"
+      + mkMenu "system" [
+        {
+          key = "d";
+          desc = "Shutdown";
+          cmd = "systemctl poweroff";
+        }
+        {
+          key = "r";
+          desc = "Reboot";
+          cmd = "systemctl reboot";
+        }
+        {
+          key = "s";
+          desc = "Suspend";
+          cmd = "systemctl suspend";
+        }
+        {
+          key = "h";
+          desc = "Hibernate";
+          cmd = "systemctl hibernate";
+        }
+        {
+          key = "t";
+          desc = "Bottom";
+          cmd = "${footclient} -e btm";
+        }
+        {
+          key = "v";
+          desc = "Volume";
+          cmd = "${footclient} -e pulsemixer";
+        }
+      ]
+      + "'"
+    )
+    (
+      "Super M spawn '"
+      + mkMenu "modes" [
+        {
+          key = "t";
+          desc = "Terminal Mode";
+          cmd = "bash ${config.home.homeDirectory}/nixtrix/assets/scripts/terminal.sh";
+        }
+      ]
+      + "'"
+    )
+    (
+      "Super G spawn '"
+      + mkMenu "games" [
+        {
+          key = "f";
+          desc = "Factorio";
+          cmd = "lutris lutris:rungameid/4";
+        }
+      ]
+      + "'"
+    )
+    (
+      "Super N spawn '"
+      + mkMenu "nix" [
+        {
+          key = "t";
+          desc = "Test";
+          cmd = "${footclient} -e nix flake check ${config.home.homeDirectory}/nixtrix";
+        }
+        {
+          key = "r";
+          desc = "Rebuild";
+          cmd = "${footclient} -e bash -c 'nh os switch ${config.home.homeDirectory}/nixtrix -H nixtrix && nh home switch ${config.home.homeDirectory}/nixtrix -c parrvx@nixtrix'";
+        }
+        {
+          key = "c";
+          desc = "Clean";
+          cmd = "${footclient} -e bash -c 'rm -rf ${config.home.homeDirectory}/.local/share/Trash/files/* ${config.home.homeDirectory}/.local/share/Trash/info/* && nh clean all'";
+        }
+      ]
+      + "'"
+    )
+  ];
+}
+
+==> /home/parrvx/nixtrix/modules/home/wm/river/foot.nix <==
+{ ... }:
+{
+  programs.foot = {
+    enable = true;
+    server.enable = true; # Inicia 'foot --server' via systemd --user
+
+    settings = {
+      main = {
+        term = "xterm-256color";
+        font = "JetBrainsMono Nerd Font:size=11";
+      };
+
+      colors-dark = {
+        background = "000000";
+        foreground = "ffffff";
+      };
+    };
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/home/wm/river/system.nix <==
+# /home/parrvx/nixtrix/modules/home/wm/river/system.nix
+{ pkgs, lib, ... }:
+{
+  programs.river-classic = {
+    enable = true;
+  };
+
+  fonts = {
+    enableDefaultPackages = true;
+    packages = with pkgs; [
+      nerd-fonts.jetbrains-mono
+      dejavu_fonts
+      noto-fonts
+      noto-fonts-color-emoji
+    ];
+
+    fontconfig = {
+      enable = lib.mkForce true; # Sobrescreve o 'false' do installation-cd-minimal.nix
+      defaultFonts = {
+        monospace = [
+          "JetBrainsMono Nerd Font"
+          "DejaVu Sans Mono"
+        ];
+        sansSerif = [
+          "Noto Sans"
+          "DejaVu Sans"
+        ];
+        serif = [
+          "Noto Serif"
+          "DejaVu Serif"
+        ];
+        emoji = [ "Noto Color Emoji" ];
+      };
+    };
+  };
+
+  environment.systemPackages = with pkgs; [
+    pulsemixer
+    brightnessctl
+    playerctl
+    grim
+    slurp
+    wl-clipboard
+    swaybg
+    fontconfig
+  ];
+}
+
+==> /home/parrvx/nixtrix/modules/home/wm/river/fuzzel.nix <==
+{ ... }: {
+  programs.fuzzel = {
+    enable = true;
+    settings = {
+      main = {
+        width = 30;
+
+        font = "JetBrainsMono Nerd Font:size=20";
+
+        terminal = "footclient";
+        layer = "overlay";
+
+        horizontal-pad = 10;
+        vertical-pad = 10;
+        inner-pad = 10;
+      };
+      colors = {
+        background = "000000ff";
+        text = "ffffffff";
+        selection = "39ff14ff";
+        selection-text = "000000ff";
+        border = "39ff14ff";
+      };
+      border = {
+        width = 2;
+        radius = 7;
+      };
+    };
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/home/wm/river/river.nix <==
+{
+  config,
+  pkgs,
+  ...
+}:
+let
+  # Script de senhas via Fuzzel com PATH isolado
+  passageMenu = pkgs.writeShellScriptBin "passage-menu" ''
+    export PASSAGE_AGE_KEY_FILE="$HOME/.config/sops/age/keys.txt"
+    export PASSAGE_DIR="$HOME/.passage"
+
+    export PATH="${
+      pkgs.lib.makeBinPath [
+        pkgs.passage
+        pkgs.fuzzel
+        pkgs.wl-clipboard
+        pkgs.libnotify
+        pkgs.findutils
+        pkgs.gnused
+      ]
+    }:$PATH"
+
+    SECRET=$(find "$PASSAGE_DIR" -type f -name "*.age" | sed "s|^$PASSAGE_DIR/||; s|\.age$||" | fuzzel --dmenu -p "  Passage: ")
+    if [ -n "$SECRET" ]; then
+      passage -c "$SECRET"
+      notify-send "Passage" "Password for '$SECRET' copied to clipboard!"
+    fi
+  '';
+
+  # Gera dinamicamente os atalhos das tags 1..9 + tag 0 (todas)
+  tagBindings =
+    builtins.concatLists (
+      builtins.genList (
+        i:
+        let
+          n = toString (i + 1);
+          mask = toString (builtins.foldl' (acc: _: acc * 2) 1 (builtins.genList (x: x) i));
+        in
+        [
+          "Super ${n} set-focused-tags ${mask}"
+          "Super+Shift ${n} set-view-tags ${mask}"
+          "Super+Control ${n} toggle-focused-tags ${mask}"
+          "Super+Shift+Control ${n} toggle-view-tags ${mask}"
+        ]
+      ) 9
+    )
+    ++ [
+      "Super 0 set-focused-tags 4294967295"
+      "Super+Shift 0 set-view-tags 4294967295"
+    ];
+in
+{
+  wayland.windowManager.river = {
+    enable = true;
+
+    # Garante que o systemd --user receba o ambiente Wayland uma única vez na sessão
+    systemd.variables = [
+      "WAYLAND_DISPLAY"
+      "XDG_CURRENT_DESKTOP"
+    ];
+
+    extraSessionVariables = {
+      "KIND_EXPERIMENTAL_PROVIDER" = "podman";
+      "QT_WAYLAND_DISABLE_WINDOWDECORATION" = "1";
+      "MOZ_ENABLE_WAYLAND" = "1";
+      "_JAVA_AWT_WM_NONREPARENTING" = "1";
+    };
+
+    settings = {
+      # Comportamento & Aparência
+      attach-mode = "bottom";
+      focus-follows-cursor = "disabled";
+      hide-cursor = {
+        when-typing = "enabled";
+        timeout = 5000;
+      };
+      keyboard-layout = "br";
+      set-repeat = "50 300";
+
+      background-color = "0x000000";
+      border-color-focused = "0x18f005";
+      border-color-unfocused = "0x000000";
+
+      default-layout = "rivertile";
+
+      # Touchpad
+      input."pointer-1267-228-Elan_Touchpad" = {
+        tap = "enabled";
+      };
+
+      # Regras de janela
+      rule-add = {
+        "-app-id" = {
+          "'float*'" = {
+            "-title" = {
+              "'foo'" = "float";
+            };
+          };
+          "'bar'" = "csd";
+        };
+      };
+
+      # Modo Passthrough (útil para VMs no virt-manager ou sessões remotas)
+      declare-mode = [ "passthrough" ];
+
+      # Atalhos de mouse
+      map-pointer.normal = {
+        "Super BTN_LEFT" = "move-view";
+        "Super BTN_RIGHT" = "resize-view";
+        "Super BTN_MIDDLE" = "toggle-float";
+      };
+
+      # Atalhos principais (mescla automaticamente com wlr.nix por ser uma lista)
+      map = {
+        normal = [
+          # Aplicativos e utilitários (usa footclient em vez de foot para economizar RAM)
+          "Super X spawn fuzzel"
+          "Super W spawn firefox"
+          "Super+Shift Return spawn footclient"
+          "Super+Shift P spawn '${passageMenu}/bin/passage-menu'"
+          "Super+Shift S spawn 'grim -g \"$(slurp)\" - | wl-copy'"
+          "Super+Shift R spawn '~/.config/river/init'"
+
+          # Áudio
+          "Super+Alt = spawn 'pulsemixer --change-volume +5'"
+          "Super+Alt - spawn 'pulsemixer --change-volume -5'"
+          "Super+Alt 0 spawn 'pulsemixer --toggle-mute'"
+
+          # Gerenciamento de janelas e foco
+          "Super C close"
+          "Super Return zoom"
+          "Super Space toggle-float"
+          "Super F toggle-fullscreen"
+          "Super F11 enter-mode passthrough"
+
+          "Super J focus-view next"
+          "Super K focus-view previous"
+          "Super+Shift J swap next"
+          "Super+Shift K swap previous"
+
+          # Monitores
+          "Super Period focus-output next"
+          "Super Comma focus-output previous"
+          "Super+Shift Period send-to-output next"
+          "Super+Shift Comma send-to-output previous"
+
+          # Layout rivertile
+          "Super H send-layout-cmd rivertile 'main-ratio -0.05'"
+          "Super L send-layout-cmd rivertile 'main-ratio +0.05'"
+          "Super+Shift H send-layout-cmd rivertile 'main-count +1'"
+          "Super+Shift L send-layout-cmd rivertile 'main-count -1'"
+          "Super Up send-layout-cmd rivertile 'main-location top'"
+          "Super Right send-layout-cmd rivertile 'main-location right'"
+          "Super Down send-layout-cmd rivertile 'main-location bottom'"
+          "Super Left send-layout-cmd rivertile 'main-location left'"
+
+          # Janelas flutuantes (mover, encaixar e redimensionar)
+          "Super+Alt H move left 100"
+          "Super+Alt J move down 100"
+          "Super+Alt K move up 100"
+          "Super+Alt L move right 100"
+          "Super+Alt+Control H snap left"
+          "Super+Alt+Control J snap down"
+          "Super+Alt+Control K snap up"
+          "Super+Alt+Control L snap right"
+          "Super+Alt+Shift H resize horizontal -100"
+          "Super+Alt+Shift J resize vertical 100"
+          "Super+Alt+Shift K resize vertical -100"
+          "Super+Alt+Shift L resize horizontal 100"
+        ]
+        ++ tagBindings;
+
+        passthrough = [
+          "Super F11 enter-mode normal"
+        ];
+      };
+    };
+
+    # Apenas lógica imperativa que precisa de controle de processo/loop no init
+    # Apenas lógica imperativa que precisa de controle de processo/loop no init
+    extraConfig = ''
+      # Teclas de mídia e brilho (ativas tanto destravado quanto bloqueado)
+      for mode in normal locked; do
+        riverctl map $mode None XF86Eject spawn 'eject -T'
+        riverctl map $mode None XF86AudioMedia spawn 'playerctl play-pause'
+        riverctl map $mode None XF86AudioPlay  spawn 'playerctl play-pause'
+        riverctl map $mode None XF86AudioPrev  spawn 'playerctl previous'
+        riverctl map $mode None XF86AudioNext  spawn 'playerctl next'
+        riverctl map $mode None XF86MonBrightnessUp   spawn 'brightnessctl set +5%'
+        riverctl map $mode None XF86MonBrightnessDown spawn 'brightnessctl set 5%-'
+      done
+
+      # Reinicia o wallpaper com segurança ao recarregar o River (Super+Shift+R)
+      pkill -x swaybg || true
+      swaybg -i ${../../../../assets/wallpaper.png} -m fill &
+
+      # Reinicia o rivertile com segurança ao recarregar o River (Super+Shift+R)
+      pkill -x rivertile || true
+      rivertile -view-padding 0 -outer-padding 0 &
+    '';
+  };
+
+  # Remove decorações redundantes do GTK3 no Wayland
+  xdg.configFile."gtk-3.0/gtk.css".text = ''
+    headerbar.default-decoration {
+      margin-bottom: 50px;
+      margin-top: -100px;
+    }
+    window.csd,
+    window.csd decoration {
+      box-shadow: none;
+    }
+  '';
+}
+
+==> /home/parrvx/nixtrix/modules/home/wm/river/home.nix <==
+{ ... }:
+{
+  imports = [
+    ./river.nix
+    ./fuzzel.nix
+    ./wlr.nix
+    ./mako.nix
+    ./foot.nix
+  ];
+
+  programs.bottom = {
+    enable = true;
+    settings = {
+      flags = {
+        battery = true;
+        # Opcional: atualiza a cada 1.5s em vez de 1s para reduzir uso de CPU do monitor
+        rate = 1500;
+      };
+    };
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/home/wm/river/mako.nix <==
+{ ... }: {
+  services.mako = {
+    enable = true;
+
+    settings = {
+      default-timeout = 5000;
+      border-radius = 7;
+      border-size = 2;
+      padding = "15";
+      margin = "20";
+      border-color = "#13f507";
+      text-color = "#13f507";
+      background-color = "#000000";
+      anchor = "top-right";
+      font = "JetBrainsMono Nerd Font 11";
+    };
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/home/users/parrvx/default.nix <==
+{ ... }:
+{
+  imports = [
+    ../../wm/river/home.nix
+    ./git.nix
+    ./packages.nix
+  ];
+
+  home = {
+    username = "parrvx";
+    homeDirectory = "/home/parrvx";
+    stateVersion = "26.05";
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/home/users/parrvx/packages.nix <==
+{ pkgs, myPkgs, ... }:
+{
+  home.packages =
+    (builtins.attrValues myPkgs)
+    ++ (with pkgs; [
+      iamb
+      firefox
+      zathura
+      anki
+      weechat
+    ]);
+}
+
+==> /home/parrvx/nixtrix/modules/home/users/parrvx/git.nix <==
+{ ... }:
+{
+  programs.git = {
+    enable = true;
+    settings.user.name = "parrvx";
+    settings.user.email = "parrvx@gmail.com";
+  };
+}
+
+==> /home/parrvx/nixtrix/modules/hosts/live/configuration.nix <==
+# /home/parrvx/nixtrix/modules/hosts/live/configuration.nix
+{
+  pkgs,
+  lib,
+  modulesPath,
+  inputs,
+  myPkgs,
+  ...
+}:
+let
+  nixtrixInstall = pkgs.writeShellApplication {
+    name = "nixtrix-install";
+    runtimeInputs = with pkgs; [
+      parted
+      e2fsprogs
+      dosfstools
+      util-linux
+      git
+      gnused
+      gnugrep
+    ];
+    text = builtins.readFile ../../../assets/scripts/install.sh;
+  };
+in
+{
+  imports = [
+    # Base oficial de Live ISO do NixOS
+    (modulesPath + "/installer/cd-dvd/installation-cd-minimal.nix")
+    # Integra o Home Manager direto na imagem da ISO
+    inputs.home-manager.nixosModules.home-manager
+    # Seus módulos de sistema (River, Pipewire, Autologin, Rede, etc.)
+    ../../system/extra.nix
+  ];
+
+  # Evita problemas com specialisations na geração da ISO
+  specialisation = lib.mkForce { };
+
+  # Desativa documentação mínima do installer para economizar espaço
+  documentation.enable = lib.mkForce false;
+
+  # Adiciona o comando 'nixtrix-install' ao PATH do Live USB
+  environment.systemPackages = [
+    nixtrixInstall
+  ];
+
+  # Configuração do usuário e Home Manager embutido
+  users.users.parrvx = {
+    isNormalUser = true;
+    extraGroups = [
+      "wheel"
+      "networkmanager"
+      "video"
+      "render"
+      "input"
+      "audio"
+    ];
+    initialPassword = "nixtrix"; # Senha padrão para sudo
+  };
+
+  home-manager = {
+    useGlobalPkgs = true;
+    useUserPackages = true;
+    extraSpecialArgs = { inherit inputs myPkgs; };
+    users.parrvx = import ../../home/users/parrvx;
+  };
+
+  # Ajustes de rede da Live ISO
+  networking = {
+    hostName = "nixtrix-live";
+    wireless.enable = lib.mkForce false; # Evita conflito com NetworkManager
+  };
+
+  # Impede descoberta na rede local e montagem automática de discos do host
+  services.avahi.enable = lib.mkForce false;
+  services.udisks2.enable = lib.mkForce false;
+
+  time.timeZone = "America/Sao_Paulo";
+  i18n.defaultLocale = "pt_BR.UTF-8";
+
+  # Inclui firmwares proprietários (Intel, Realtek, Broadcom, MediaTek) para Wi-Fi funcionar no Live USB
+  hardware = {
+    enableRedistributableFirmware = true;
+    graphics = {
+      enable = true;
+      enable32Bit = true;
+    };
+  };
+
+  # Em Live USB, zram ajuda muito já que / roda em RAM (tmpfs)
+  zramSwap = {
+    enable = true;
+    algorithm = "lz4";
+    memoryPercent = 50;
+  };
+
+  # Copia o código-fonte do seu flake para dentro da ISO em /home/parrvx/nixtrix
+  system.activationScripts.copyFlake = ''
+    mkdir -p /home/parrvx/nixtrix
+    cp -rn ${inputs.self}/* /home/parrvx/nixtrix/
+    chown -R parrvx:users /home/parrvx/nixtrix
+    chmod -R u+w /home/parrvx/nixtrix
+  '';
+
+  # Pré-carrega os devShells na Nix Store da ISO para funcionarem offline
+  system.extraDependencies = [
+    inputs.self.devShells.x86_64-linux.default.inputDerivation
+    inputs.self.devShells.x86_64-linux.pentest.inputDerivation
+  ];
+
+  nix.settings.experimental-features = [
+    "nix-command"
+    "flakes"
+  ];
+  system.stateVersion = "26.05";
+}
+
+==> /home/parrvx/nixtrix/modules/hosts/nixtrix/default.nix <==
+# A module that automatically imports everything else in the parent folder.
+{
+  imports =
+    with builtins;
+    map (fn: ./${fn}) (filter (fn: fn != "default.nix") (attrNames (readDir ./.)));
+}
+
+==> /home/parrvx/nixtrix/modules/hosts/nixtrix/configuration.nix <==
+{
+  pkgs,
+  lib,
+  ...
+}:
+{
+  imports = [
+    ../../system/extra.nix
+    ./hardware-configuration.nix
+  ];
+
+  # Bootloader EFI rápido
+  boot = {
+    loader = {
+      systemd-boot = {
+        enable = true;
+        configurationLimit = 5;
+      };
+      timeout = 1;
+      efi.canTouchEfiVariables = true;
+    };
+
+    kernelParams = [ "amd_pstate=active" ];
+
+    kernel.sysctl = {
+      "vm.swappiness" = 180;
+      "vm.watermark_boost_factor" = 0;
+      "vm.watermark_scale_factor" = 125;
+    };
+  };
+
+  # Evita espera de rede no boot
+  systemd.services.NetworkManager-wait-online.enable = false;
+
+  # Hardware AMD, Energia e Gráficos (VA-API / Vulkan)
+  services.power-profiles-daemon.enable = true;
+  hardware.graphics = {
+    enable = true;
+    enable32Bit = true;
+  };
+
+  # Otimização de NVMe
+  fileSystems."/".options = [ "noatime" ];
+  services.fstrim.enable = true;
+
+  # Compressão de RAM com baixa latência (lz4) + proteção OOM
+  zramSwap = {
+    enable = true;
+    algorithm = "lz4";
+    memoryPercent = 50;
+  };
+
+  services.earlyoom = {
+    enable = true;
+    freeMemThreshold = 5;
+    freeSwapThreshold = 10;
+  };
+
+  # Rede e Localização
+  networking = {
+    hostName = "nixtrix";
+    networkmanager.enable = true;
+  };
+
+  time.timeZone = "America/Sao_Paulo";
+  i18n.defaultLocale = "pt_BR.UTF-8";
+
+  # Usuário e Permissões de Sessão
+  security.polkit.enable = true;
+  users.users.parrvx = {
+    isNormalUser = true;
+    extraGroups = [ "wheel" ];
+  };
+
+  # Limpeza de sistema, logs e Nix Store
+  environment.defaultPackages = lib.mkForce [ ];
+  documentation = {
+    enable = false;
+    nixos.enable = false;
+    man.enable = false;
+    info.enable = false;
+  };
+
+  services.journald.settings.Journal = {
+    SystemMaxUse = "100M";
+    MaxRetentionSec = "7day";
+  };
+
+  nix = {
+    settings = {
+      experimental-features = [
+        "nix-command"
+        "flakes"
+      ];
+    };
+    optimise.automatic = true;
+  };
+
+  system.stateVersion = "26.05";
+}
+
+==> /home/parrvx/nixtrix/modules/hosts/nixtrix/hardware-configuration.nix <==
+# Do not modify this file!  It was generated by ‘nixos-generate-config’
+# and may be overwritten by future invocations.  Please make changes
+# to /etc/nixos/configuration.nix instead.
+{
+  config,
+  lib,
+  pkgs,
+  modulesPath,
+  ...
+}:
+
+{
+  imports = [
+    (modulesPath + "/installer/scan/not-detected.nix")
+  ];
+
+  boot.initrd.availableKernelModules = [
+    "nvme"
+    "xhci_pci"
+    "ahci"
+    "usbhid"
+    "usb_storage"
+    "sd_mod"
+  ];
+  boot.initrd.kernelModules = [ ];
+  boot.kernelModules = [ "kvm-amd" ];
+  boot.extraModulePackages = [ ];
+
+  fileSystems."/" = {
+    device = "/dev/disk/by-uuid/88b41c30-4137-4c0c-aa3c-9a4ebd90ae75";
+    fsType = "ext4";
+  };
+
+  fileSystems."/boot" = {
+    device = "/dev/disk/by-uuid/21B0-B851";
+    fsType = "vfat";
+    options = [
+      "fmask=0077"
+      "dmask=0077"
+    ];
+  };
+
+  swapDevices = [
+    { device = "/dev/disk/by-uuid/dba03ad9-c3ac-47f2-81f6-a5e0c614801e"; }
+  ];
+
+  nixpkgs.hostPlatform = lib.mkDefault "x86_64-linux";
+  hardware.cpu.amd.updateMicrocode = lib.mkDefault config.hardware.enableRedistributableFirmware;
+}
+
+==> /home/parrvx/nixtrix/modules/shell/default.nix <==
+{ pkgs }:
+let
+  shellInit = pkgs.runCommand "devshell-init.sh" { } ''
+    ${pkgs.zoxide}/bin/zoxide init bash > $out
+    ${pkgs.carapace}/bin/carapace _carapace bash >> $out
+    ${pkgs.skim}/bin/sk --shell bash --shell-bindings >> $out
+  '';
+in
+pkgs.mkShell {
+  packages = with pkgs; [
+    nixfmt
+    curl
+    yazi
+    gitui
+    delta
+    skim
+    carapace
+    zoxide
+  ];
+
+  shellHook = ''
+    export EDITOR="hx"
+    export VISUAL="hx"
+
+    alias l="ls -la"
+    alias lg="gitui"
+    alias fzf="sk"
+    alias ..="cd .."
+    alias ...="cd ../.."
+    alias rb="nh os switch && nh home switch"
+    alias nfmt="cd ~/nixtrix && nix fmt && nix flake check && git add ."
+    alias z="zoxide"
+
+    function y() {
+      local tmp cwd
+      tmp="$(mktemp -t "yazi-cwd.XXXXXX")"
+      command yazi "$@" --cwd-file="$tmp"
+      IFS= read -r -d "" cwd < "$tmp"
+      [ "$cwd" != "$PWD" ] && [ -d "$cwd" ] && builtin cd -- "$cwd" || builtin true
+      command rm -f -- "$tmp"
+    }
+
+    source ${shellInit}
+    echo "Ambiente de desenvolvimento Nix carregado!"
+  '';
+}
+
+==> /home/parrvx/nixtrix/modules/shell/pentest.nix <==
+{ pkgs }:
+let
+  baseShell = import ./default.nix { inherit pkgs; };
+in
+baseShell.overrideAttrs (old: {
+  packages =
+    (old.packages or [ ])
+    ++ (with pkgs; [
+      # Reconhecimento e Mapeamento de Rede
+      nmap
+      masscan
+      netcat-gnu
+      tcpdump
+      dig
+      whois
+      traceroute
+
+      # Análise Web e Fuzzing
+      gobuster
+      ffuf
+      sqlmap
+      nikto
+      burpsuite
+      zap
+
+      # Exploração e Pós-Exploração
+      metasploit
+      exploitdb
+
+      # Quebra de Senhas e Criptografia
+      john
+      hashcat
+      hydra
+      openssl
+      gnupg
+
+      # VPN
+      openvpn
+      wireguard-tools
+    ]);
+
+  shellHook = ''
+    ${old.shellHook}
+    echo "-> Complemento Pentest / Security+ (SY0-801) ativo!"
+  '';
+})
+
+==> /home/parrvx/nixtrix/modules/shell/rust.nix <==
+{ pkgs }:
+let
+  baseShell = import ./default.nix { inherit pkgs; };
+in
+baseShell.overrideAttrs (old: {
+  packages =
+    (old.packages or [ ])
+    ++ (with pkgs; [
+      rustc
+      cargo
+      rust-analyzer
+      clippy
+      rustfmt
+      rustlings
+      cargo-watch
+      pkg-config
+      openssl
+    ]);
+
+  RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+
+  shellHook = ''
+    ${old.shellHook}
+    echo "-> Complemento Rust ativo! ($(rustc --version))"
+  '';
+})
+
+==> /home/parrvx/nixtrix/modules/shell/python.nix <==
+{ pkgs }:
+let
+  baseShell = import ./default.nix { inherit pkgs; };
+in
+baseShell.overrideAttrs (old: {
+  packages =
+    (old.packages or [ ])
+    ++ (with pkgs; [
+      typst
+      pyright # Carregado sob demanda apenas neste ambiente
+      (python3.withPackages (
+        ps: with ps; [
+          polars
+          duckdb
+        ]
+      ))
+    ]);
+
+  shellHook = ''
+    ${old.shellHook}
+    echo "-> Complemento Python, Pyright & Typst ativo!"
+  '';
+})
+
+==> /home/parrvx/nixtrix/flake.nix <==
+{
+  description = "NixOS and Home Manager configuration";
+
+  inputs = {
+    # Usa o branch oficial do GitHub para melhor suporte ao flake.lock e cache binário
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+    home-manager = {
+      url = "github:nix-community/home-manager";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    inputs@{
+      self,
+      nixpkgs,
+      home-manager,
+      ...
+    }:
+    let
+      system = "x86_64-linux";
+
+      # Instância única do pkgs reaproveitada por todos os outputs padrão
+      pkgs = import nixpkgs {
+        inherit system;
+        config.allowUnfree = true;
+      };
+
+      myPkgs = import ./modules/packages { inherit pkgs; };
+    in
+    {
+      formatter.${system} = pkgs.nixfmt-tree;
+
+      packages.${system} = myPkgs // {
+        iso = self.nixosConfigurations.live.config.system.build.isoImage;
+      };
+
+      devShells.${system} = {
+        default = import ./modules/shell { inherit pkgs; };
+        python = import ./modules/shell/python.nix { inherit pkgs; };
+        rust = import ./modules/shell/rust.nix { inherit pkgs; };
+        pentest = import ./modules/shell/pentest.nix { inherit pkgs; };
+      };
+
+      nixosConfigurations = {
+        nixtrix = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = { inherit inputs myPkgs; };
+          modules = [
+            # Reutiliza exatamente o mesmo 'pkgs' já avaliado acima (evita avaliação dupla)
+            { nixpkgs.pkgs = pkgs; }
+            ./modules/hosts/nixtrix
+          ];
+        };
+
+        live = nixpkgs.lib.nixosSystem {
+          inherit system;
+          specialArgs = { inherit inputs myPkgs; };
+          modules = [
+            # Permite pacotes unfree na ISO Live sem conflitar com overlays do instalador
+            { nixpkgs.config.allowUnfree = true; }
+            ./modules/hosts/live/configuration.nix
+          ];
+        };
+      };
+
+      homeConfigurations."parrvx@nixtrix" = home-manager.lib.homeManagerConfiguration {
+        inherit pkgs;
+        extraSpecialArgs = { inherit inputs myPkgs; };
+        modules = [
+          ./modules/home/users/parrvx
+        ];
+      };
+    };
+}
+
+==> /home/parrvx/nixtrix/README.md <==
+# Nixtrix
+
+Configuração declarativa e modular de **NixOS** e **Home Manager** baseada em Flakes (`nixos-unstable`), focada em minimalismo, baixa latência, privacidade de rede e eficiência de memória com **River** (Wayland) e tema **Matrix (`#13f507`)**.
+
+## Arquitetura do Repositório
+
+```text
+nixtrix/
+├── assets/                 # Wallpapers e scripts auxiliares (instalação e modos)
+├── modules/
+│   ├── home/
+│   │   ├── users/parrvx/   # Pacotes de usuário, Git e configurações do Home Manager
+│   │   └── wm/river/       # Compositor River, Foot (server), Fuzzel, Mako e wlr-which-key
+│   ├── hosts/
+│   │   ├── live/           # Configuração da Live ISO bootável com instalador embutido e isolamento
+│   │   └── nixtrix/        # Host principal (hardware AMD, NVMe, zram, earlyoom)
+│   ├── packages/           # Wrappers isolados (mytmux e myhelix)
+│   ├── shell/              # Ambientes de desenvolvimento sob demanda (devShells)
+│   └── system/             # PipeWire, rede privada, autologin, direnv, nh e specialisations
+└── flake.nix               # Ponto de entrada do Flake
+
+```
+
+---
+
+## Rede, Segurança e Privacidade
+
+Configurações aplicadas tanto no sistema instalado quanto na Live ISO:
+
+* **MAC Address Spoofing:** Randomização automática do endereço MAC no `NetworkManager` ao conectar em redes Wi-Fi ou Ethernet (mantendo o scan padrão para compatibilidade com chipsets Realtek/MediaTek).
+* **DNS Criptografado:** `systemd-resolved` configurado com **DNS-over-TLS** (`Quad9` e `Cloudflare`) e validação DNSSEC.
+* **Tor Sob Demanda:** Serviço cliente Tor ativo (`127.0.0.1:9050`), acompanhado de `tor-browser` e `torsocks` para roteamento anônimo via terminal (`torsocks <comando>`).
+* **Firewall, Firmwares & Isolamento (Live ISO):** Firewall ativo por padrão; na ISO Live, `enableRedistributableFirmware` garante suporte amplo a placas Wi-Fi, enquanto `udisks2` e `avahi` ficam desativados para impedir montagem automática de discos internos do computador hospedeiro e descoberta na rede local.
+
+---
+
+## Comandos Principais
+
+### Gerenciamento do Sistema e Home Manager
+
+Como `NH_FLAKE` já aponta para `~/nixtrix`, os comandos do `nh` funcionam de qualquer diretório:
+
+| Ação | Comando |
+| --- | --- |
+| **Aplicar alterações do Sistema** | `nh os switch -H nixtrix` |
+| **Aplicar alterações do Usuário** | `nh home switch -c parrvx@nixtrix` |
+| **Atualizar inputs (`flake.lock`)** | `nix flake update --flake ~/nixtrix` |
+| **Validar sintaxe e checks do Flake** | `nix flake check ~/nixtrix` |
+| **Formatar todos os arquivos `.nix**` | `nix fmt ~/nixtrix` |
+| **Limpar gerações antigas e lixo** | `nh clean all` |
+
+### Specialisations (Perfis de Boot)
+
+Perfis isolados selecionáveis diretamente no menu de boot (`systemd-boot`):
+
+* **`nixtrix` (Padrão):** Ambiente leve de uso diário.
+* **`pentest`:** Habilita `libvirtd`/QEMU/KVM (com TPM), `virt-manager`, `wireshark` sem `sudo` e regras de bridge `virbr0`.
+* **`fpv`:** Habilita Steam, suporte a controles (`uinput` + regras `udev`) e narração `espeak-ng` para simuladores.
+
+---
+
+## Live ISO e Instalação
+
+### Gerar a Imagem ISO
+
+Para compilar a ISO personalizada (com River, Home Manager, firmwares Wi-Fi, flake copiado e `devShells` cacheados para uso offline):
+
+```bash
+nix build ~/nixtrix#iso
+
+```
+
+O arquivo `.iso` será gerado em `result/iso/`.
+
+### Gravar no Pendrive
+
+Substitua `/dev/sdX` pelo dispositivo correto identificado via `lsblk`:
+
+```bash
+sudo dd if=result/iso/*.iso of=/dev/sdX bs=4M status=progress oflag=sync
+
+```
+
+### Conectar ao Wi-Fi no Live USB
+
+Abra o terminal (`Super + Shift + Enter`) e execute:
+
+```bash
+nmtui
+
+```
+
+### Instalar em uma Nova Máquina
+
+1. Dê boot pelo pendrive (o login automático abrirá o **River** diretamente).
+2. Abra o terminal (`Super + Shift + Enter` ou `Super + D` -> `t`).
+3. Execute o script de instalação embutido:
+```bash
+sudo nixtrix-install
+
+```
+
+
+
+*(Senha padrão do usuário `parrvx` no ambiente Live: `nixtrix`)*
+
+---
+
+## Ambientes de Desenvolvimento (`devShells`)
+
+Carregue ferramentas pesadas apenas quando necessário sem poluir o sistema global:
+
+```bash
+nix develop ~/nixtrix#default   # Utilitários base: gitui, delta, yazi, skim, carapace, zoxide
+nix develop ~/nixtrix#python    # Python 3 (Polars, DuckDB), Pyright e Typst
+nix develop ~/nixtrix#rust      # Rustc, Cargo, rust-analyzer, Clippy, Rustfmt e Rustlings
+nix develop ~/nixtrix#pentest   # Nmap, Masscan, Gobuster, FFuf, SQLMap, Burp, ZAP, Metasploit, Hashcat, etc.
+
+```
+
+---
+
+## Atalhos Principais (River WM)
+
+### Menus Interativos (`wlr-which-key`)
+
+* `Super + D`: **Apps** (`t` Terminal Tmux, `m` Matrix/Iamb)
+* `Super + S`: **Sistema** (`d` Desligar, `r` Reiniciar, `s` Suspender, `h` Hibernar, `t` Bottom, `v` Volume)
+* `Super + N`: **Nix** (`t` Flake Check, `r` Rebuild OS + Home, `c` Limpar Lixeira & Store)
+* `Super + M`: **Modos** (`t` Terminal Mode)
+* `Super + G`: **Jogos** (`f` Factorio)
+
+### Aplicativos e Utilitários
+
+* `Super + X`: Lançador de aplicativos (**Fuzzel**)
+* `Super + W`: Navegador (**Firefox**)
+* `Super + Shift + Enter`: Novo terminal leve (`footclient`)
+* `Super + Shift + P`: Gerenciador de senhas (**Passage** via Fuzzel)
+* `Super + Shift + S`: Screenshot de área para a área de transferência (`grim` + `slurp`)
+* `Super + Shift + R`: Recarregar configurações do River
+
+### Janelas, Tags e Layouts (`rivertile`)
+
+* `Super + C`: Fechar janela
+* `Super + Enter`: Promover janela para área principal (`zoom`)
+* `Super + Space`: Alternar modo flutuante
+* `Super + F`: Tela cheia
+* `Super + F11`: Entrar/Sair do modo **Passthrough** (envia todos os atalhos para VMs)
+* `Super + J / K`: Focar próxima janela / anterior (`+ Shift` troca posição)
+* `Super + H / L`: Diminuir / Aumentar proporção da janela principal (`+ Shift` altera quantidade)
+* `Super + Setas`: Alterar posição da área principal (`top`, `bottom`, `left`, `right`)
+* `Super + 1..9`: Alternar Tag (`+ Shift` move janela, `+ Ctrl` visualiza múltiplas tags, `0` mostra todas)
+
+### Tmux (`mytmux`)
+
+* `Prefix + |` ou `-`: Dividir painel horizontalmente/verticalmente mantendo o diretório atual
+* `Prefix + h/j/k/l`: Navegar entre painéis
+* `Prefix + f`: Seletor rápido de sessões/janelas com **Skim**
+* `Ctrl + T` / `Alt + C` / `Ctrl + R`: Busca fuzzy de arquivos (com preview `bat`), diretórios e histórico

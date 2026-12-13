@@ -2,7 +2,7 @@
   description = "NixOS and Home Manager configuration";
 
   inputs = {
-    # Usa o branch oficial do GitHub para melhor suporte ao flake.lock e cache binário
+    # Uses the official GitHub branch for better flake.lock and binary cache support
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
     home-manager = {
@@ -21,7 +21,7 @@
     let
       system = "x86_64-linux";
 
-      # Instância única do pkgs reaproveitada por todos os outputs padrão
+      # Single pkgs instance reused across all standard outputs
       pkgs = import nixpkgs {
         inherit system;
         config.allowUnfree = true;
@@ -32,7 +32,7 @@
     {
       formatter.${system} = pkgs.nixfmt-tree;
 
-      packages.${system} = myPkgs // {
+      packages.${system} = (pkgs.lib.filterAttrs (_: pkgs.lib.isDerivation) myPkgs) // {
         iso = self.nixosConfigurations.live.config.system.build.isoImage;
       };
 
@@ -48,7 +48,7 @@
           inherit system;
           specialArgs = { inherit inputs myPkgs; };
           modules = [
-            # Reutiliza exatamente o mesmo 'pkgs' já avaliado acima (evita avaliação dupla)
+            # Reuses the exact same 'pkgs' already evaluated above (avoids double evaluation)
             { nixpkgs.pkgs = pkgs; }
             ./modules/hosts/nixtrix
           ];
@@ -58,7 +58,7 @@
           inherit system;
           specialArgs = { inherit inputs myPkgs; };
           modules = [
-            # Permite pacotes unfree na ISO Live sem conflitar com overlays do instalador
+            # Allows unfree packages on the Live ISO without conflicting with installer overlays
             { nixpkgs.config.allowUnfree = true; }
             ./modules/hosts/live/configuration.nix
           ];

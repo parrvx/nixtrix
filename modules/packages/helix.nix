@@ -50,16 +50,15 @@ let
       }
       {
         name = "python";
-        # Usará o pyright apenas quando você estiver dentro do devShell python
+        # Will only use pyright when inside the python devShell
         language-servers = [ "pyright" ];
       }
     ];
   };
-
   helixConfigDir = pkgs.runCommand "helix-config-dir" { } ''
-    mkdir -p $out/helix
-    cp ${configToml} $out/helix/config.toml
-    cp ${languagesToml} $out/helix/languages.toml
+    mkdir -p "$out/helix"
+    cp "${configToml}" "$out/helix/config.toml"
+    cp "${languagesToml}" "$out/helix/languages.toml"
   '';
 
   helixWithConfig = pkgs.symlinkJoin {

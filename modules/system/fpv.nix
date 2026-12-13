@@ -6,7 +6,7 @@
     programs.steam.enable = true;
 
     environment.systemPackages = with pkgs; [
-      espeak-ng # Narração de voz dentro do simulador
+      espeak-ng # Voice narration inside the simulator
       unzip
     ];
 

@@ -2,6 +2,7 @@
 {
   imports = [
     ../../wm/river/home.nix
+    ../../../shell/bash.nix
     ./git.nix
     ./packages.nix
   ];

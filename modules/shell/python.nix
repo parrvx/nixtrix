@@ -7,7 +7,7 @@ baseShell.overrideAttrs (old: {
     (old.packages or [ ])
     ++ (with pkgs; [
       typst
-      pyright # Carregado sob demanda apenas neste ambiente
+      pyright # Loaded on demand only in this environment
       (python3.withPackages (
         ps: with ps; [
           polars
@@ -18,6 +18,6 @@ baseShell.overrideAttrs (old: {
 
   shellHook = ''
     ${old.shellHook}
-    echo "-> Complemento Python, Pyright & Typst ativo!"
+    echo "-> Python, Pyright & Typst add-on active!"
   '';
 })

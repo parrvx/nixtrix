@@ -1,4 +1,3 @@
-# /home/parrvx/nixtrix/modules/home/wm/river/system.nix
 { pkgs, lib, ... }:
 {
   programs.river-classic = {
@@ -15,7 +14,7 @@
     ];
 
     fontconfig = {
-      enable = lib.mkForce true; # Sobrescreve o 'false' do installation-cd-minimal.nix
+      enable = lib.mkForce true; # Overrides 'false' from installation-cd-minimal.nix
       defaultFonts = {
         monospace = [
           "JetBrainsMono Nerd Font"
@@ -40,7 +39,8 @@
     playerctl
     grim
     slurp
-    wl-clipboard
+    imv
+    wl-clipboard-rs
     swaybg
     fontconfig
   ];

@@ -1,4 +1,3 @@
-# /home/parrvx/nixtrix/modules/hosts/live/configuration.nix
 {
   pkgs,
   lib,
@@ -7,32 +6,54 @@
   myPkgs,
   ...
 }:
+let
+  nixtrixInstall = pkgs.writeShellApplication {
+    name = "nixtrix-install";
+    runtimeInputs = with pkgs; [
+      parted
+      e2fsprogs
+      dosfstools
+      util-linux
+      git
+      gnused
+      gnugrep
+    ];
+    text = builtins.readFile ../../../assets/scripts/install.sh;
+  };
+in
 {
   imports = [
-    # Base oficial de Live ISO do NixOS
+    # Official NixOS Live ISO base
     (modulesPath + "/installer/cd-dvd/installation-cd-minimal.nix")
-    # Integra o Home Manager direto na imagem da ISO
+    # Integrates Home Manager directly into the ISO image
     inputs.home-manager.nixosModules.home-manager
-    # Seus módulos de sistema (River, Pipewire, Autologin, etc.)
+    # Your system modules (River, Pipewire, Autologin, Networking, etc.)
     ../../system/extra.nix
   ];
 
-  # Evita problemas com specialisations na geração da ISO
-  specialisation = lib.mkForce { };
+  # Silence ZFS forceImportRoot evaluation warning inherited from installation-cd-minimal.nix
+  boot.zfs.forceImportRoot = false;
 
-  # Desativa documentação mínima do installer se desejar economizar espaço
+  # Disables minimal installer documentation to save space
   documentation.enable = lib.mkForce false;
 
-  # Configuração do usuário e Home Manager embutido
+  # Adds the 'nixtrix-install' command to the Live USB PATH
+  environment.systemPackages = [
+    nixtrixInstall
+  ];
+
+  # User configuration and embedded Home Manager
   users.users.parrvx = {
     isNormalUser = true;
     extraGroups = [
       "wheel"
       "networkmanager"
       "video"
+      "render"
+      "input"
       "audio"
     ];
-    initialPassword = "nixtrix"; # Senha padrão para sudo
+    initialPassword = "nixtrix"; # Default password for sudo
   };
 
   home-manager = {
@@ -42,37 +63,44 @@
     users.parrvx = import ../../home/users/parrvx;
   };
 
-  # Ajustes de hardware genéricos para rodar em qualquer PC via USB
+  # Live ISO network settings
   networking = {
     hostName = "nixtrix-live";
-    networkmanager.enable = true;
-    wireless.enable = lib.mkForce false; # Evita conflito com NetworkManager
+    wireless.enable = lib.mkForce false; # Avoids conflict with NetworkManager
   };
+
+  # Prevents local network discovery and automatic mounting of host disks
+  services.avahi.enable = lib.mkForce false;
+  services.udisks2.enable = lib.mkForce false;
 
   time.timeZone = "America/Sao_Paulo";
   i18n.defaultLocale = "pt_BR.UTF-8";
 
-  hardware.graphics = {
-    enable = true;
-    enable32Bit = true;
+  # Includes proprietary firmware (Intel, Realtek, Broadcom, MediaTek) for Wi-Fi support on Live USB
+  hardware = {
+    enableRedistributableFirmware = true;
+    graphics = {
+      enable = true;
+      enable32Bit = true;
+    };
   };
 
-  # Em Live USB, zram ajuda muito já que / roda em RAM (tmpfs)
+  # On Live USB, zram helps significantly since / runs in RAM (tmpfs)
   zramSwap = {
     enable = true;
     algorithm = "lz4";
     memoryPercent = 50;
   };
 
-  # Copia o código-fonte do seu flake para dentro da ISO em /home/parrvx/nix
-  # (útil para usar os devShells pentest, rust, python ou atalhos do River)
+  # Copies your flake source code into the ISO at /home/parrvx/nixtrix
   system.activationScripts.copyFlake = ''
     mkdir -p /home/parrvx/nixtrix
     cp -rn ${inputs.self}/* /home/parrvx/nixtrix/
     chown -R parrvx:users /home/parrvx/nixtrix
     chmod -R u+w /home/parrvx/nixtrix
   '';
-  # Opcional: pré-carrega os devShells na Nix Store da ISO para funcionarem offline!
+
+  # Pre-loads devShells into the ISO Nix Store so they work offline
   system.extraDependencies = [
     inputs.self.devShells.x86_64-linux.default.inputDerivation
     inputs.self.devShells.x86_64-linux.pentest.inputDerivation

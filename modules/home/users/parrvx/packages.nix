@@ -1,7 +1,12 @@
-{ pkgs, myPkgs, ... }:
+{
+  pkgs,
+  lib,
+  myPkgs,
+  ...
+}:
 {
   home.packages =
-    (builtins.attrValues myPkgs)
+    (lib.filter lib.isDerivation (builtins.attrValues myPkgs))
     ++ (with pkgs; [
       iamb
       firefox

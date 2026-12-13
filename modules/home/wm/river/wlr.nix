@@ -9,6 +9,16 @@ let
   footclient = "${pkgs.foot}/bin/footclient";
   mytmux = lib.getExe myPkgs.mytmux;
 
+  toggleTor = pkgs.writeShellScript "toggle-tor" ''
+    if systemctl is-active --quiet tor.service; then
+      systemctl stop tor.service
+      ${pkgs.libnotify}/bin/notify-send -u low "Tor Proxy" "Daemon parado (127.0.0.1:9050 offline)"
+    else
+      systemctl start tor.service
+      ${pkgs.libnotify}/bin/notify-send -u normal "Tor Proxy" "Daemon iniciado (127.0.0.1:9050 ativo)"
+    fi
+  '';
+
   mkMenu =
     name: menu:
     let
@@ -37,7 +47,7 @@ in
         {
           key = "t";
           desc = "Terminal (tmux)";
-          cmd = "${footclient} ${mytmux} new-session -A -s main";
+          cmd = "${footclient} -e ${mytmux} new-session -A -s main";
         }
         {
           key = "m";
@@ -80,6 +90,11 @@ in
           desc = "Volume";
           cmd = "${footclient} -e pulsemixer";
         }
+        {
+          key = "x";
+          desc = "Toggle Tor";
+          cmd = "${toggleTor}";
+        }
       ]
       + "'"
     )
@@ -89,7 +104,7 @@ in
         {
           key = "t";
           desc = "Terminal Mode";
-          cmd = "bash ${config.home.homeDirectory}/nix/assets/scripts/terminal.sh";
+          cmd = "bash ${config.home.homeDirectory}/nixtrix/assets/scripts/terminal.sh";
         }
       ]
       + "'"
@@ -116,7 +131,7 @@ in
         {
           key = "r";
           desc = "Rebuild";
-          cmd = "${footclient} -e bash -c 'nh os switch ${config.home.homeDirectory}/nixtrix -H nixtrix && nh home switch ${config.home.homeDirectory}/nix -c parrvx@nixtrix'";
+          cmd = "${footclient} -e bash -c 'nh os switch ${config.home.homeDirectory}/nixtrix -H nixtrix && nh home switch ${config.home.homeDirectory}/nixtrix -c parrvx@nixtrix'";
         }
         {
           key = "c";

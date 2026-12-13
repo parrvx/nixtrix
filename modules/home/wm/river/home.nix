@@ -13,7 +13,7 @@
     settings = {
       flags = {
         battery = true;
-        # Opcional: atualiza a cada 1.5s em vez de 1s para reduzir uso de CPU do monitor
+        # Optional: updates every 1.5s instead of 1s to reduce monitor CPU usage
         rate = 1500;
       };
     };

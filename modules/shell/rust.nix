@@ -21,6 +21,6 @@ baseShell.overrideAttrs (old: {
 
   shellHook = ''
     ${old.shellHook}
-    echo "-> Complemento Rust ativo! ($(rustc --version))"
+    echo "-> Rust add-on active! ($(rustc --version))"
   '';
 })

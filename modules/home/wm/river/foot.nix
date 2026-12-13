@@ -2,7 +2,7 @@
 {
   programs.foot = {
     enable = true;
-    server.enable = true; # Inicia 'foot --server' via systemd --user
+    server.enable = true; # Starts 'foot --server' via systemd --user
 
     settings = {
       main = {
